@@ -1,0 +1,6 @@
+__pycache__/
+fastapi-env/
+*.pyc
+.env
+.DS_Store
+.vscode/

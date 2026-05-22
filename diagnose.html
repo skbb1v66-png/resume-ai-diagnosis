@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 简历诊断系统 · 文件上传版</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1000px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #f0f2f5;
+        }
+        .container {
+            background: white;
+            border-radius: 16px;
+            padding: 25px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #1a73e8;
+            margin-top: 0;
+        }
+        label {
+            font-weight: bold;
+            display: block;
+            margin-top: 15px;
+        }
+        input, textarea {
+            width: 100%;
+            padding: 10px;
+            margin-top: 5px;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #1a73e8;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            margin-top: 15px;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+        button:hover {
+            background-color: #0d5bba;
+        }
+        .file-upload {
+            background-color: #28a745;
+        }
+        .file-upload:hover {
+            background-color: #1e7e34;
+        }
+        .history-buttons button {
+            background-color: #6c757d;
+        }
+        .result-card {
+            margin-top: 20px;
+            border: 1px solid #ddd;
+            padding: 15px;
+            background: #f9f9f9;
+            border-radius: 12px;
+        }
+        .score {
+            font-size: 28px;
+            font-weight: bold;
+            color: #1a73e8;
+        }
+        .history-list {
+            max-height: 200px;
+            overflow-y: auto;
+            margin-top: 10px;
+            border: 1px solid #eee;
+            padding: 8px;
+            border-radius: 8px;
+        }
+        .history-item {
+            padding: 8px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer;
+        }
+        .history-item:hover {
+            background: #e9ecef;
+        }
+        .error {
+            color: red;
+        }
+        .loading {
+            color: #1a73e8;
+            font-style: italic;
+        }
+        @media (max-width: 600px) {
+            body { padding: 10px; }
+            .container { padding: 15px; }
+            button { margin-bottom: 8px; }
+        }
+    </style>
+    <!-- 引入导出 PDF 的库（可选） -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+<div class="container">
+    <h1>🤖 AI 智能简历诊断系统 · 增强版</h1>
+    <div>
+        <label>🎯 目标岗位：</label>
+        <input type="text" id="jobTitle" placeholder="例：Java后端开发工程师">
+    </div>
+    <div>
+        <label>📄 简历内容：</label>
+        <textarea id="content" rows="10" placeholder="粘贴简历内容，或上传文件自动填充..."></textarea>
+    </div>
+    <div>
+        <button onclick="diagnose()">✨ 开始 AI 诊断</button>
+        <button onclick="uploadFile()" class="file-upload">📁 上传文件 (txt/docx/pdf/pptx)</button>
+        <button onclick="exportToPDF()" id="exportPdfBtn" disabled>📑 导出报告为 PDF</button>
+    </div>
+    <div class="history-buttons">
+        <button onclick="saveToHistory()">💾 保存本次诊断到历史</button>
+        <button onclick="showHistory()">📜 显示历史记录</button>
+        <button onclick="clearHistory()">🗑️ 清空历史</button>
+    </div>
+    <div id="historyPanel" style="display:none;">
+        <h3>历史诊断记录 (点击加载)</h3>
+        <div id="historyList" class="history-list"></div>
+    </div>
+    <div id="result"></div>
+</div>
+
+<script>
+    // ---------- 全局变量 ----------
+    let currentDiagnosisResult = null;   // 存储最新诊断结果，用于导出PDF
+
+    // ---------- 1. 诊断函数 ----------
+    async function diagnose() {
+        const jobTitle = document.getElementById('jobTitle').value.trim();
+        const content = document.getElementById('content').value.trim();
+        if (!jobTitle || !content) {
+            alert('请填写岗位和简历内容');
+            return;
+        }
+        const resultDiv = document.getElementById('result');
+        resultDiv.innerHTML = '<div class="loading">⏳ AI 诊断中，请稍等...</div>';
+        try {
+            const response = await fetch('http://localhost:8000/diagnose', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ job_title: jobTitle, content: content })
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            currentDiagnosisResult = { jobTitle, content, data };
+            document.getElementById('exportPdfBtn').disabled = false;
+            displayResult(data);
+        } catch (err) {
+            resultDiv.innerHTML = `<div class="error">❌ 诊断失败：${err.message}<br>请确保后端服务已启动 (http://localhost:8000)</div>`;
+            currentDiagnosisResult = null;
+            document.getElementById('exportPdfBtn').disabled = true;
+        }
+    }
+
+    function displayResult(data) {
+        let suggestions = data.suggestions || [];
+        if (suggestions.length > 0 && Array.isArray(suggestions[0])) suggestions = suggestions[0];
+        let suggestionsHtml = '<ul>';
+        suggestions.forEach(s => { suggestionsHtml += `<li>${escapeHtml(s)}</li>`; });
+        suggestionsHtml += '</ul>';
+        const html = `
+            <div class="result-card" id="reportContent">
+                <h3>📊 诊断结果</h3>
+                <p><span class="score">${data.score}</span> / 100 分</p>
+                <p><strong>💪 主要优势：</strong> ${escapeHtml(data.strength || '无')}</p>
+                <p><strong>⚠️ 主要不足：</strong> ${escapeHtml(data.weakness || '无')}</p>
+                <p><strong>📌 改进建议：</strong></p>
+                ${suggestionsHtml}
+            </div>
+        `;
+        document.getElementById('result').innerHTML = html;
+    }
+
+    // ---------- 2. 文件上传（支持 txt/docx/pdf/pptx）----------
+    async function uploadFile() {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.txt,.docx,.pdf,.pptx';
+        input.onchange = async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const resultDiv = document.getElementById('result');
+            resultDiv.innerHTML = '<div class="loading">📂 上传并解析文件中，请稍候...</div>';
+            
+            // .txt 文件直接前端读取
+            if (file.name.endsWith('.txt')) {
+                try {
+                    const text = await file.text();
+                    document.getElementById('content').value = text;
+                    resultDiv.innerHTML = '<div class="loading">✅ TXT 文件加载成功，请点击诊断</div>';
+                } catch (err) {
+                    resultDiv.innerHTML = `<div class="error">TXT 读取失败：${err.message}</div>`;
+                }
+                return;
+            }
+            
+            // 其他格式（docx, pdf, pptx）发送给后端解析
+            const formData = new FormData();
+            formData.append('file', file);
+            try {
+                const response = await fetch('http://localhost:8000/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                if (!response.ok) {
+                    const errData = await response.json();
+                    throw new Error(errData.error || `HTTP ${response.status}`);
+                }
+                const data = await response.json();
+                document.getElementById('content').value = data.text;
+                resultDiv.innerHTML = '<div class="loading">✅ 文件解析成功，内容已填入文本框，请点击诊断</div>';
+            } catch (err) {
+                resultDiv.innerHTML = `<div class="error">❌ 解析失败：${err.message}</div>`;
+            }
+        };
+        input.click();
+    }
+
+    // ---------- 3. 历史记录 (localStorage) ----------
+    function saveToHistory() {
+        if (!currentDiagnosisResult) {
+            alert('没有可保存的诊断结果，请先完成一次诊断');
+            return;
+        }
+        const history = getHistory();
+        const record = {
+            timestamp: new Date().toLocaleString(),
+            jobTitle: currentDiagnosisResult.jobTitle,
+            contentPreview: currentDiagnosisResult.content.substring(0, 80) + '…',
+            result: currentDiagnosisResult.data
+        };
+        history.unshift(record);
+        if (history.length > 20) history.pop();
+        localStorage.setItem('resume_history', JSON.stringify(history));
+        alert('已保存到历史记录');
+        showHistory();
+    }
+
+    function getHistory() {
+        const raw = localStorage.getItem('resume_history');
+        return raw ? JSON.parse(raw) : [];
+    }
+
+    function showHistory() {
+        const history = getHistory();
+        const panel = document.getElementById('historyPanel');
+        const listDiv = document.getElementById('historyList');
+        if (history.length === 0) {
+            listDiv.innerHTML = '<div>暂无历史记录</div>';
+        } else {
+            let html = '';
+            history.forEach((rec, idx) => {
+                html += `<div class="history-item" onclick="loadHistory(${idx})">
+                            <strong>${rec.timestamp}</strong> - ${rec.jobTitle}<br>
+                            <small>${rec.contentPreview}</small>
+                         </div>`;
+            });
+            listDiv.innerHTML = html;
+        }
+        panel.style.display = 'block';
+    }
+
+    function loadHistory(index) {
+        const history = getHistory();
+        const record = history[index];
+        if (record) {
+            document.getElementById('jobTitle').value = record.jobTitle;
+            document.getElementById('content').value = record.contentPreview.replace('…', '');
+            currentDiagnosisResult = {
+                jobTitle: record.jobTitle,
+                content: record.contentPreview.replace('…', ''),
+                data: record.result
+            };
+            displayResult(record.result);
+            document.getElementById('exportPdfBtn').disabled = false;
+            document.getElementById('historyPanel').style.display = 'none';
+        }
+    }
+
+    function clearHistory() {
+        if (confirm('确定清空所有历史记录吗？')) {
+            localStorage.removeItem('resume_history');
+            document.getElementById('historyList').innerHTML = '<div>暂无历史记录</div>';
+            alert('已清空历史');
+        }
+    }
+
+    // ---------- 4. 导出 PDF ----------
+    async function exportToPDF() {
+        const reportElement = document.getElementById('reportContent');
+        if (!reportElement) {
+            alert('没有可导出的报告内容，请先进行诊断');
+            return;
+        }
+        const btn = document.getElementById('exportPdfBtn');
+        const originalText = btn.innerText;
+        btn.innerText = '生成中...';
+        btn.disabled = true;
+        try {
+            const canvas = await html2canvas(reportElement, { scale: 2, backgroundColor: '#ffffff' });
+            const imgData = canvas.toDataURL('image/png');
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF('p', 'mm', 'a4');
+            const imgWidth = 190;
+            const imgHeight = (canvas.height * imgWidth) / canvas.width;
+            pdf.addImage(imgData, 'PNG', 10, 10, imgWidth, imgHeight);
+            pdf.save(`resume_diagnosis_${new Date().toISOString().slice(0,19)}.pdf`);
+        } catch (err) {
+            console.error(err);
+            alert('生成PDF失败：' + err.message);
+        } finally {
+            btn.innerText = originalText;
+            btn.disabled = false;
+        }
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        return str.replace(/[&<>]/g, function(m) {
+            if (m === '&') return '&amp;';
+            if (m === '<') return '&lt;';
+            if (m === '>') return '&gt;';
+            return m;
+        });
+    }
+
+    window.onload = () => {
+        document.getElementById('exportPdfBtn').disabled = true;
+    };
+</script>
+</body>
+</html>
